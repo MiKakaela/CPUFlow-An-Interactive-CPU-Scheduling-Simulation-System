@@ -504,6 +504,7 @@ class App:
         body, footer = self.screen(3, "Simulation results", f"Step 4 of 4   •   {self.algorithm}")
         self.button(footer, "←  Edit Processes", self.show_inputs).pack(side="left")
         self.button(footer, "↻  New Simulation", self.new_simulation, ACCENT, DARK, 11).pack(side="right")
+        self.button(footer, "⚖  Compare Algorithms", self.show_compare, "#818cf8", DARK, 11).pack(side="right", padx=10)
 
         # Gantt chart
         self.title(body, "GANTT CHART", pady=(0, 4))
@@ -546,34 +547,80 @@ class App:
                       "     RT (Response Time) = first start time - AT"
                  ).pack(anchor="w", pady=(10, 0))
 
+    # ---- compare: the same processes through every algorithm ----------------
+
+    def show_compare(self):
+        # Priority only makes sense if the user entered priority values
+        names = [n for n in ALGORITHMS if n != "Priority" or self.use_priority]
+        results = {n: schedule(self.processes, n) for n in names}
+        keys = ("tat", "wt", "rt")
+        best = {k: min(results[n][2][k] for n in names) for k in keys}   # lowest is best
+
+        body, footer = self.screen(3, "Compare algorithms",
+                                   "Step 4 of 4   •   The same processes, run through every algorithm")
+        self.button(footer, "←  Back to Results", self.show_results).pack(side="left")
+        self.button(footer, "↻  New Simulation", self.new_simulation, ACCENT, DARK, 11).pack(side="right")
+
+        winners = " / ".join(n for n in names if results[n][2]["wt"] == best["wt"])
+        tk.Label(body, bg=CARD, fg=GREEN, anchor="w", font=(F, 12, "bold"),
+                 text=f"★  Lowest average waiting time:  {winners}  ({best['wt']:.2f})").pack(fill="x")
+        note = "★ marks the lowest value in each column.   Highlighted row = the algorithm you ran."
+        if "Priority" not in names:
+            note += "   Priority is not compared because no priority values were entered."
+        tk.Label(body, bg=CARD, fg=MUTED, anchor="w", font=(F, 9), text=note).pack(fill="x", pady=(2, 10))
+
+        columns = [("algo", "Algorithm"), ("tat", "Average TAT (Turnaround Time)"),
+                   ("wt", "Average WT (Waiting Time)"), ("rt", "Average RT (Response Time)")]
+        wrap, tree = self.table(body, columns, [230, 215, 190, 190], height=len(names), scroll=False)
+        wrap.pack(fill="x")
+        tree.tag_configure("mine", background="#16385a")
+        fill_table(tree, [(n, *(f"{results[n][2][k]:.2f}" + ("  ★" if results[n][2][k] == best[k] else "")
+                                for k in keys)) for n in names])
+        for item, n in zip(tree.get_children(), names):
+            if n == self.algorithm:
+                tree.item(item, tags=("mine",))
+
+        self.title(body, "GANTT CHARTS SIDE BY SIDE  (same time scale)", pady=(14, 4))
+        frame = tk.Frame(body, bg=CARD2, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="x")
+        for n in names:
+            canvas = tk.Canvas(frame, height=52, bg=CARD2, highlightthickness=0)
+            canvas.pack(fill="x", padx=4, pady=1)
+            canvas.bind("<Configure>", lambda e, c=canvas, g=results[n][0], n=n: self.draw_gantt(c, g, n))
+
     def new_simulation(self):
         self.processes.clear()
         self.algorithm = None
         self.show_algorithms()
 
     @staticmethod
-    def draw_gantt(canvas, gantt):
+    def draw_gantt(canvas, gantt, name=None):
+        """Draw a Gantt chart. Giving a name draws a compact row for the compare screen."""
         canvas.delete("all")
-        left, top, height = 26, 16, 50
+        mini = name is not None
+        left, top, height = (270, 5, 28) if mini else (26, 16, 50)
+        label_y = top + height + (11 if mini else 22)
         total = gantt[-1][2]
-        scale = (max(canvas.winfo_width(), 400) - 2 * left) / total
+        scale = (max(canvas.winfo_width(), 400) - left - 26) / total
 
-        step = 1 if total <= 30 else (2 if total <= 60 else 5)
-        for t in range(0, total + 1, step):                   # grid lines
-            canvas.create_line(left + t * scale, 6, left + t * scale, top + height + 8, fill="#26324f")
+        if mini:
+            canvas.create_text(12, top + height / 2, text=name, anchor="w", fill=FG, font=(F, 10, "bold"))
+        else:
+            step = 1 if total <= 30 else (2 if total <= 60 else 5)
+            for t in range(0, total + 1, step):               # grid lines
+                canvas.create_line(left + t * scale, 6, left + t * scale, top + height + 8, fill="#26324f")
 
         for label, start, end in gantt:
             x1, x2 = left + start * scale, left + end * scale
             idle = label == "Idle"
             color = "#475569" if idle else PID_COLORS[(int(label[1:]) - 1) % len(PID_COLORS)]
             canvas.create_rectangle(x1, top, x2, top + height, fill=color, outline=CARD2, width=2)
-            canvas.create_rectangle(x1 + 2, top + 2, x2 - 2, top + 10,
+            canvas.create_rectangle(x1 + 2, top + 2, x2 - 2, top + (6 if mini else 10),
                                     fill=mix(color, "#ffffff", 0.28), outline="")
-            canvas.create_text((x1 + x2) / 2, top + height / 2 + 3, text=label,
-                               fill=FG if idle else DARK, font=(F, 10, "bold"))
-            canvas.create_text(x1, top + height + 22, text=str(start), fill=FG, font=(F, 8))
-        canvas.create_text(left + total * scale, top + height + 22, text=str(total),
-                           fill=FG, font=(F, 8))
+            canvas.create_text((x1 + x2) / 2, top + height / 2 + 2, text=label,
+                               fill=FG if idle else DARK, font=(F, 9 if mini else 10, "bold"))
+            canvas.create_text(x1, label_y, text=str(start), fill=FG, font=(F, 8))
+        canvas.create_text(left + total * scale, label_y, text=str(total), fill=FG, font=(F, 8))
 
 
 if __name__ == "__main__":
